@@ -46,12 +46,14 @@ class WebformIdentityToken extends FieldPluginBase {
   protected function getNeededInfos($submission) {
     $secret_key = NULL;
     $identity_key = '';
+    $validity_days = HmacUtils::DEFAULT_VALIDITY_DAYS;
     $elements = $submission->getWebform()->getElementsInitializedAndFlattened();
 
     foreach ($elements as $key => $element) {
       if (($element['#type'] ?? NULL) === 'identity_login_composite') {
         $secret_key = $element['#secret_key'] ?? NULL;
         $identity_key = $element['#webform_key'] ?? '';
+        $validity_days = HmacUtils::tokenValidityDays($element);
         break;
       }
     }
@@ -61,11 +63,12 @@ class WebformIdentityToken extends FieldPluginBase {
     // HMAC prévisible (clé vide) sur des données factices.
     $token = '';
     if (!empty($cid) && !empty($secret_key)) {
-      $token = HmacUtils::computeHmac((string) $cid,
+      $token = HmacUtils::mintToken((string) $cid,
         (string) ($values[$identity_key]['first_name'] ?? ''),
         (string) ($values[$identity_key]['last_name'] ?? ''),
         (string) ($values[$identity_key]['email'] ?? ''),
-        (string) $secret_key);
+        (string) $secret_key,
+        $validity_days);
     }
     return [
       'idtoken' => $token,

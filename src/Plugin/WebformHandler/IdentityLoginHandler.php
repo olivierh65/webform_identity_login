@@ -148,9 +148,11 @@ class IdentityLoginHandler extends WebformHandlerBase {
     // Récupérer le secret_key depuis l'élément decoded (pour avoir les props custom).
     $decoded_elements = $webform_submission->getWebform()->getElementsDecodedAndFlattened();
     $secret_key = NULL;
+    $token_validity_days = HmacUtils::DEFAULT_VALIDITY_DAYS;
     foreach ($decoded_elements as $key => $element) {
       if (($element['#type'] ?? NULL) === 'identity_login_composite') {
         $secret_key = $element['#secret_key'] ?? NULL;
+        $token_validity_days = HmacUtils::tokenValidityDays($element);
         break;
       }
     }
@@ -171,9 +173,9 @@ class IdentityLoginHandler extends WebformHandlerBase {
       ]);
     }
     else {
-      // Vérifier le HMAC.
-      $expected = HmacUtils::computeHmac((string) $civicrm_id, is_scalar($values['first_name'] ?? NULL) ? (string) $values['first_name'] : '', is_scalar($values['last_name'] ?? NULL) ? (string) $values['last_name'] : '', is_scalar($values['email'] ?? NULL) ? (string) $values['email'] : '', (string) $secret_key);
-      if (!hash_equals($expected, (string) $token)) {
+      // Vérifier le HMAC et l'expiration du token pour ce webform.
+      $is_valid_token = HmacUtils::verifyToken((string) $token, (string) $civicrm_id, is_scalar($values['first_name'] ?? NULL) ? (string) $values['first_name'] : '', is_scalar($values['last_name'] ?? NULL) ? (string) $values['last_name'] : '', is_scalar($values['email'] ?? NULL) ? (string) $values['email'] : '', (string) $secret_key, $token_validity_days);
+      if (!$is_valid_token) {
         // Ne jamais logger le token soumis ni le HMAC attendu, même en
         // debug : ce sont des credentials de connexion.
         $this->logDebug('HMAC verification failed for cid @cid', [

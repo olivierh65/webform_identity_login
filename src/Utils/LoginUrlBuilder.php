@@ -38,10 +38,14 @@ class LoginUrlBuilder {
   }
 
   /**
-   * Computes the identity token and builds the absolute login URL.
+   * Minte le token (avec expiration selon la durée du webform) et
+   * construit l'URL de connexion absolue.
+   *
+   * Le token généré porte son expiration signée : il reste réutilisable
+   * jusqu'à échéance, sans stockage ni usage unique.
    */
-  public static function buildUrl(string $webform_id, string $cid, string $first_name, string $last_name, string $email, string $secret_key): string {
-    $token = HmacUtils::computeHmac($cid, $first_name, $last_name, $email, $secret_key);
+  public static function buildUrl(string $webform_id, string $cid, string $first_name, string $last_name, string $email, string $secret_key, int $validity_days = HmacUtils::DEFAULT_VALIDITY_DAYS): string {
+    $token = HmacUtils::mintToken($cid, $first_name, $last_name, $email, $secret_key, $validity_days);
 
     return self::buildUrlFromToken($webform_id, $token, $cid, $first_name, $last_name, $email);
   }

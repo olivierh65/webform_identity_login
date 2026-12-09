@@ -5,6 +5,7 @@ namespace Drupal\webform_identity_login\Plugin\views\field;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\views\Plugin\views\field\FieldPluginBase;
 use Drupal\views\ResultRow;
+use Drupal\webform_identity_login\Utils\HmacUtils;
 use Drupal\webform_identity_login\Utils\LoginUrlBuilder;
 
 /**
@@ -15,11 +16,12 @@ use Drupal\webform_identity_login\Utils\LoginUrlBuilder;
 class IdentityLoginUrlFromFields extends FieldPluginBase {
 
   /**
-   * Cache des secret_key par webform (évite un rechargement par ligne).
+   * Cache des configurations de connexion par webform (évite un
+   * rechargement par ligne).
    *
    * @var array
    */
-  private $secretKeyCache = [];
+  private $loginConfigCache = [];
 
   /**
    *
@@ -119,15 +121,15 @@ class IdentityLoginUrlFromFields extends FieldPluginBase {
     $lastname   = $this->getFieldValue($values, 'lastname_field');
     $email      = $this->getFieldValue($values, 'email_field');
     $webform_id = $this->options['webform_id'];
-    $secret_key = $this->getSecretKeyForWebform($webform_id);
+    $login_config = $this->getLoginConfigForWebform($webform_id);
 
-    if (!$cid || !$webform_id || !$secret_key) {
+    if (!$cid || !$webform_id || !$login_config['secret_key']) {
       return '';
     }
 
     // Le numéro de téléphone n'est volontairement pas inclus : il ne
     // fait pas partie du payload HMAC et ne doit pas fuiter dans l'URL.
-    return LoginUrlBuilder::buildUrl($webform_id, $cid, $firstname, $lastname, $email, (string) $secret_key);
+    return LoginUrlBuilder::buildUrl($webform_id, $cid, $firstname, $lastname, $email, (string) $login_config['secret_key'], $login_config['validity_days']);
   }
 
   /**
@@ -192,16 +194,19 @@ class IdentityLoginUrlFromFields extends FieldPluginBase {
   /**
    *
    */
-  private function getSecretKeyForWebform($webform_id) {
+  private function getLoginConfigForWebform($webform_id): array {
+    $config = [
+      'secret_key' => '',
+      'validity_days' => HmacUtils::DEFAULT_VALIDITY_DAYS,
+    ];
+
     if (!$webform_id) {
-      return '';
+      return $config;
     }
 
-    if (array_key_exists($webform_id, $this->secretKeyCache)) {
-      return $this->secretKeyCache[$webform_id];
+    if (array_key_exists($webform_id, $this->loginConfigCache)) {
+      return $this->loginConfigCache[$webform_id];
     }
-
-    $secret_key = '';
 
     $webform = \Drupal::entityTypeManager()
       ->getStorage('webform')
@@ -212,15 +217,16 @@ class IdentityLoginUrlFromFields extends FieldPluginBase {
 
       foreach ($elements as $element) {
         if (($element['#type'] ?? NULL) === 'identity_login_composite') {
-          $secret_key = $element['#secret_key'] ?? '';
+          $config['secret_key'] = $element['#secret_key'] ?? '';
+          $config['validity_days'] = HmacUtils::tokenValidityDays($element);
           break;
         }
       }
     }
 
-    $this->secretKeyCache[$webform_id] = $secret_key;
+    $this->loginConfigCache[$webform_id] = $config;
 
-    return $secret_key;
+    return $config;
   }
 
 }

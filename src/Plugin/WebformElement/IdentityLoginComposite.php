@@ -27,6 +27,7 @@ class IdentityLoginComposite extends WebformCompositeBase {
   protected function defineDefaultProperties() {
     return [
       'secret_key' => '',
+      'token_validity_days' => HmacUtils::DEFAULT_VALIDITY_DAYS,
     ] + parent::defineDefaultProperties();
   }
 
@@ -42,6 +43,16 @@ class IdentityLoginComposite extends WebformCompositeBase {
       '#description' => $this->t('Clé secrète partagée avec CiviCRM pour signer le token.'),
       '#default_value' => $this->getElementProperty($form_state->getFormObject()->getElement(), 'secret_key'),
       '#required' => TRUE,
+    ];
+
+    $token_validity_days = $this->getElementProperty($form_state->getFormObject()->getElement(), 'token_validity_days');
+    $form['token_validity_days'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Token validity (days)'),
+      '#description' => $this->t('Durée pendant laquelle un lien de connexion généré pour ce webform reste utilisable — réutilisable autant de fois que nécessaire jusqu\'à expiration. 0 = les tokens n\'expirent jamais. Activer une durée invalide immédiatement les anciens liens permanents de ce webform.'),
+      '#default_value' => ($token_validity_days === NULL || $token_validity_days === '') ? HmacUtils::DEFAULT_VALIDITY_DAYS : $token_validity_days,
+      '#min' => 0,
+      '#required' => FALSE,
     ];
 
     return $form;
@@ -91,9 +102,10 @@ class IdentityLoginComposite extends WebformCompositeBase {
 
     $verified = FALSE;
     if (!empty($cid) && !empty($token) && is_scalar($cid) && is_scalar($token)) {
-      // Vérifier le HMAC avant de pré-remplir.
-      $expected = HmacUtils::computeHmac((string) $cid, is_scalar($first_name) ? (string) $first_name : '', is_scalar($last_name) ? (string) $last_name : '', is_scalar($email) ? (string) $email : '', (string) $secret_key);
-      if (!hash_equals($expected, (string) $token)) {
+      // Vérifier le HMAC et l'expiration avant de pré-remplir.
+      $validity_days = HmacUtils::tokenValidityDays($element);
+      $verified = HmacUtils::verifyToken((string) $token, (string) $cid, is_scalar($first_name) ? (string) $first_name : '', is_scalar($last_name) ? (string) $last_name : '', is_scalar($email) ? (string) $email : '', (string) $secret_key, $validity_days);
+      if (!$verified) {
         \Drupal::logger('webform_identity_login')->warning(
           'Invalid HMAC token for cid @cid', ['@cid' => $cid]
         );

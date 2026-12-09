@@ -7,6 +7,7 @@ use Civi\Token\Event\TokenRegisterEvent;
 use Civi\Token\Event\TokenValueEvent;
 use Civi\Token\AbstractTokenSubscriber;
 use Civi\Token\TokenRow;
+use Drupal\webform_identity_login\Utils\HmacUtils;
 use Drupal\webform_identity_login\Utils\LoginUrlBuilder;
 
 /**
@@ -86,6 +87,7 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
 
     $config = $configs[$webform_id];
     $secret_key = $config['secret_key'];
+    $validity_days = $config['validity_days'] ?? HmacUtils::DEFAULT_VALIDITY_DAYS;
 
     // Récupérer le contact_id depuis le contexte du token.
     $contact_id = $row->context['contactId'] ?? NULL;
@@ -156,7 +158,8 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
       (string) ($contact['first_name'] ?? ''),
       (string) ($contact['last_name'] ?? ''),
       (string) ($contact['email_primary.email'] ?? ''),
-      (string) $secret_key
+      (string) $secret_key,
+      $validity_days
     );
 
     // Fournir le token dans les deux formats : les mailings text-only
@@ -174,6 +177,7 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
    *   [
    *     'my_webform' => [
    *       'secret_key' => 'xxx',
+   *       'validity_days' => 30,
    *     ],
    *   ]
    *   L'URL est construite à la demande par LoginUrlBuilder (absolue,
@@ -200,6 +204,7 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
 
           $configs[$webform->id()] = [
             'secret_key' => $secret_key,
+            'validity_days' => HmacUtils::tokenValidityDays($element),
           ];
 
           // Un seul élément composite par webform.
