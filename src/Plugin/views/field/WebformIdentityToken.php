@@ -29,7 +29,9 @@ class WebformIdentityToken extends FieldPluginBase {
 
     $submission = $this->getEntity($values);
 
-    if (!$submission) {
+    // Le token retourné est un credential de connexion : ne l'exposer
+    // qu'aux utilisateurs pouvant effectivement voir la soumission.
+    if (!$submission || !$submission->access('view')) {
       return '';
     }
 
@@ -43,6 +45,7 @@ class WebformIdentityToken extends FieldPluginBase {
    */
   protected function getNeededInfos($submission) {
     $secret_key = NULL;
+    $identity_key = '';
     $elements = $submission->getWebform()->getElementsInitializedAndFlattened();
 
     foreach ($elements as $key => $element) {
@@ -53,19 +56,23 @@ class WebformIdentityToken extends FieldPluginBase {
       }
     }
     $values = $submission->getData();
-    $token = HmacUtils::computeHmac($values[$identity_key]['cid'] ?? 'Non trouve',
-        $values[$identity_key]['first_name'] ?? '',
-        $values[$identity_key]['last_name'] ?? '',
-        $values[$identity_key]['email'] ?? '',
-        $secret_key ?? '');
+    $cid = $values[$identity_key]['cid'] ?? '';
+    // Sans cid ou sans secret, ne jamais minter un token : ce serait un
+    // HMAC prévisible (clé vide) sur des données factices.
+    $token = '';
+    if (!empty($cid) && !empty($secret_key)) {
+      $token = HmacUtils::computeHmac((string) $cid,
+        (string) ($values[$identity_key]['first_name'] ?? ''),
+        (string) ($values[$identity_key]['last_name'] ?? ''),
+        (string) ($values[$identity_key]['email'] ?? ''),
+        (string) $secret_key);
+    }
     return [
-      'secret_key' => $secret_key,
       'idtoken' => $token,
       'first_name' => $values[$identity_key]['first_name'] ?? '',
       'last_name' => $values[$identity_key]['last_name'] ?? '',
       'email' => $values[$identity_key]['email'] ?? '',
-      'phone' => $values[$identity_key]['phone'] ?? '',
-      'cid' => $values[$identity_key]['cid'] ?? '',
+      'cid' => $cid,
     ];
 
   }

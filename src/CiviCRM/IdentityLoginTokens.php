@@ -7,7 +7,7 @@ use Civi\Token\Event\TokenRegisterEvent;
 use Civi\Token\Event\TokenValueEvent;
 use Civi\Token\AbstractTokenSubscriber;
 use Civi\Token\TokenRow;
-use Drupal\webform_identity_login\Utils\HmacUtils;
+use Drupal\webform_identity_login\Utils\LoginUrlBuilder;
 
 /**
  * Fournit le token {identity_login.url} pour les mailings CiviCRM.
@@ -86,7 +86,6 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
 
     $config = $configs[$webform_id];
     $secret_key = $config['secret_key'];
-    $webform_url = $config['url'];
 
     // Récupérer le contact_id depuis le contexte du token.
     $contact_id = $row->context['contactId'] ?? NULL;
@@ -97,17 +96,33 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
     }
 
     // Récupérer les données du contact via l'API CiviCRM.
+    // Contact::get(FALSE) : ce subscriber s'exécute dans le contexte
+    // système du mailing (cron), sans utilisateur CiviCRM connecté
+    // susceptible de passer un contrôle d'ACL par contact.
+    // Le destinataire est imposé par le contexte du token CiviCRM
+    // (contactId du mailing) ; activer le contrôle d'ACL ici viderait
+    // les tokens en cron. Ne pas « corriger » en Contact::get(TRUE)
+    // sans adapter le contexte d'exécution du mailing.
     try {
       if ($contact_id == 1) {
         // Cas d'un en envoi de test a une adresse (pas une liste)
         // visiblement le contact_id est celui de l'utilisateur admin (1) au lieu de celui du contact de test, ce qui génère une erreur car il n'existe pas de UFMatch pour ce contact.
         // recherche le contact_id a partir de l'adresse mail.
-        $contact = Contact::get(FALSE)
-          ->addSelect('first_name', 'last_name', 'email_primary.email', 'phone_primary.phone')
+        $matches = Contact::get(FALSE)
+          ->addSelect('id', 'first_name', 'last_name', 'email_primary.email', 'phone_primary.phone')
           ->addWhere('email_primary.email', '=', $row->context['mailingActionTarget']['email'] ?? '')
           ->addWhere('id', '!=', 1)
-          ->execute()
-          ->first();
+          ->execute();
+        if ($matches->count() !== 1) {
+          // Email absent ou partagé entre plusieurs contacts : on ne
+          // devine pas le destinataire (token pour le mauvais contact).
+          \Civi::log()->warning('IdentityLoginTokens: envoi de test, @count contacts pour l\'email cible, token vide', [
+            '@count' => $matches->count(),
+          ]);
+          $row->format('text/plain')->tokens('identity_login', $field, '');
+          return;
+        }
+        $contact = $matches->first();
       }
       else {
 
@@ -127,26 +142,27 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
       return;
     }
 
-    $token = HmacUtils::computeHmac(
-    $contact['id'] ?? '',
-    $contact['first_name'] ?? '',
-    $contact['last_name'] ?? '',
-    $contact['email_primary.email'] ?? '',
-    $secret_key
+    if (empty($contact['id'])) {
+      $row->format('text/plain')->tokens('identity_login', $field, '');
+      return;
+    }
+
+    // Construire l'URL via le builder partagé : URL absolue complète
+    // (avec scheme, valide en href dans les clients mail) et sans le
+    // numéro de téléphone, qui n'est pas nécessaire au login.
+    $url = LoginUrlBuilder::buildUrl(
+      $webform_id,
+      (string) $contact['id'],
+      (string) ($contact['first_name'] ?? ''),
+      (string) ($contact['last_name'] ?? ''),
+      (string) ($contact['email_primary.email'] ?? ''),
+      (string) $secret_key
     );
 
-    // Construire l'URL.
-    // format : https://mcm65.famh.fr/form/pascuet-mai-2026-v2?idtoken=f40126d1d69c4b364fa4bb6e3e83101bbeb59119efd73884afa342237a81a7e0&cid=7689&first_name=Yohan&last_name=ARBERET&email=yohan.arberet%40sfr.fr&phone=06%2026%2068%2048%2067
-    $url = $webform_url . '?' . http_build_query([
-      'idtoken' => $token,
-      'cid' => $contact['id'] ?? '',
-      'first_name' => $contact['first_name'] ?? '',
-      'last_name' => $contact['last_name'] ?? '',
-      'email' => $contact['email_primary.email'] ?? '',
-      'phone' => $contact['phone_primary.phone'] ?? '',
-    ]);
-
+    // Fournir le token dans les deux formats : les mailings text-only
+    // ne doivent pas rendre une valeur vide.
     $row->format('text/html')->tokens('identity_login', $field, $url);
+    $row->format('text/plain')->tokens('identity_login', $field, $url);
   }
 
   /**
@@ -158,9 +174,10 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
    *   [
    *     'my_webform' => [
    *       'secret_key' => 'xxx',
-   *       'url'        => 'https://monsite.fr/form/my-webform',
    *     ],
    *   ]
+   *   L'URL est construite à la demande par LoginUrlBuilder (absolue,
+   *   avec scheme) : elle n'est plus stockée dans cette configuration.
    */
   protected function getWebformConfigs(): array {
     $configs = [];
@@ -181,16 +198,8 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
             continue;
           }
 
-          // Générer l'URL du webform, sans le scheme (http/https) pour éviter que l'éditeur de mail CiviCRM n'ajoute automatiquement "http://" devant, ce qui casserait le lien si le site est en https.
-          $url = preg_replace(
-          '#^[a-zA-Z][a-zA-Z0-9+.-]*://#',
-          '',
-          $webform->toUrl('canonical', ['absolute' => TRUE])->toString()
-          );
-
           $configs[$webform->id()] = [
             'secret_key' => $secret_key,
-            'url'        => $url,
           ];
 
           // Un seul élément composite par webform.
@@ -206,19 +215,6 @@ class IdentityLoginTokens extends AbstractTokenSubscriber {
     }
 
     return $configs;
-  }
-
-  /**
-   *
-   */
-  public function getAllTokens(): array {
-    $tokens = [];
-    foreach ($this->getWebformConfigs() as $webform_id => $config) {
-      $tokens['url_' . $webform_id] = ts('Identity Login URL - %1', [
-        1 => $webform_id,
-      ]);
-    }
-    return $tokens;
   }
 
 }

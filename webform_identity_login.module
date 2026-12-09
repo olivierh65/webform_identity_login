@@ -205,10 +205,32 @@ if ($reflection->hasProperty('orderby') && $reflection->hasProperty('fieldAliase
     return;
   }
 
+  // Clé de l'élément composite de chaque webform concerné : ne pas
+  // hardcoder 'identite', qui rendrait silencieusement la déduplication
+  // inopérante dès que le key réel de l'élément diffère.
+  $composite_keys = [];
+  $webform_storage = \Drupal::entityTypeManager()->getStorage('webform');
+  foreach ($webform_ids as $webform_id) {
+    $webform_entity = $webform_storage->load($webform_id);
+    if (!$webform_entity) {
+      continue;
+    }
+    foreach ($webform_entity->getElementsInitializedAndFlattened() as $element_key => $element) {
+      if (($element['#type'] ?? NULL) === 'identity_login_composite') {
+        $composite_keys[] = $element['#webform_key'] ?? $element_key;
+        break;
+      }
+    }
+  }
+
+  if (empty($composite_keys)) {
+    return;
+  }
+
   $db = \Drupal::database();
   $subquery = $db->select('webform_submission_data', 'wsd_email')
     ->condition('wsd_email.webform_id', $webform_ids, 'IN')
-    ->condition('wsd_email.name', 'identite')
+    ->condition('wsd_email.name', array_values(array_unique($composite_keys)), 'IN')
     ->condition('wsd_email.property', 'email')
     ->condition('wsd_email.delta', '0')
     ->groupBy('wsd_email.value');
@@ -244,6 +266,9 @@ function webform_identity_login_views_pre_render(\Drupal\views\ViewExecutable $v
   }
 
   // Trier $view->result selon les colonnes wsd_sort_fixed_* dans l'ordre trouvé.
+  // Limite connue : ce tri ne s'applique qu'à la page déjà chargée.
+  // Avec un pager actif, l'ordre inter-pages n'est pas garanti
+  // (tri SQL amont nécessaire pour un ordering global).
   usort($view->result, function ($a, $b) use ($sort_columns) {
     foreach ($sort_columns as $col) {
       $va = $a->$col ?? '';
@@ -262,16 +287,26 @@ function webform_identity_login_views_pre_render(\Drupal\views\ViewExecutable $v
   }
 }
 
-function webform_identity_login_civicrm_container($container) {
-  $definition = new Definition(
-    \Drupal\webform_identity_login\CiviCRM\IdentityLoginTokens::class
-  );
+/**
+ * Implements hook_civicrm_container().
+ *
+ * Copie canonique (tags kernel.event_subscriber + civi.token_subscriber).
+ * Gardée par function_exists : webform_identity_login.php définit la même
+ * fonction pour le chargement CiviCRM hors Drupal, et les deux fichiers
+ * chargés dans le même process provoqueraient un fatal de redéclaration.
+ */
+if (!function_exists('webform_identity_login_civicrm_container')) {
+  function webform_identity_login_civicrm_container($container) {
+    $definition = new Definition(
+      \Drupal\webform_identity_login\CiviCRM\IdentityLoginTokens::class
+    );
 
-  $definition->addTag('kernel.event_subscriber');
-  $definition->addTag('civi.token_subscriber');
+    $definition->addTag('kernel.event_subscriber');
+    $definition->addTag('civi.token_subscriber');
 
-  $container->setDefinition(
-    'webform_identity_login.identity_login_tokens',
-    $definition
-  );
+    $container->setDefinition(
+      'webform_identity_login.identity_login_tokens',
+      $definition
+    );
+  }
 }

@@ -1,0 +1,4 @@
+switch identity login user:
+  title: 'Switch identity login user'
+  description: 'Allows the identity login handler to switch an already authenticated user to the CiviCRM contact user when switch_user is enabled on a webform handler. Restricted permission: it effectively allows impersonation.'
+  restrict access: true

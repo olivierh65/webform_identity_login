@@ -106,16 +106,6 @@ class IdentityLoginComposite extends WebformCompositeBase {
         '#title' => t('CiviCRM ID'),
         '#required' => FALSE,
       ],
-      'hash' => [
-        '#type' => 'hidden',
-        '#title' => t('Security hash'),
-        '#required' => FALSE,
-      ],
-      'fid' => [
-        '#type' => 'hidden',
-        '#title' => t('Form ID'),
-        '#required' => FALSE,
-      ],
       'idtoken' => [
         '#type' => 'hidden',
         '#title' => t('Form security hash'),

@@ -84,18 +84,16 @@ class IdentityLoginComposite extends WebformCompositeBase {
       \Drupal::logger('webform_identity_login')->warning(
         'Secret key is not configured for cid @cid, element @key', ['@cid' => $cid, '@key' => $element['#webform_key']]
       );
+      // Sans secret, aucune vérification n'est possible : ne rien
+      // pré-remplir à partir des paramètres d'URL (fail-closed).
+      return;
     }
 
-    if (!empty($cid) && !empty($token) && !empty($secret_key)) {
+    $verified = FALSE;
+    if (!empty($cid) && !empty($token) && is_scalar($cid) && is_scalar($token)) {
       // Vérifier le HMAC avant de pré-remplir.
-      $expected = HmacUtils::computeHmac($cid ?? 'Non trouve', $first_name ?? '', $last_name ?? '', $email ?? '', $secret_key);
-      if (!hash_equals($expected, $token)) {
-        \Drupal::logger('webform_identity_login')->warning('HMAC verification failed for cid @cid, Email: @email, first_name: @first, last_name: @last', [
-          '@cid' => ($cid ?? 'Non trouve'),
-          '@email' => ($email ?? 'Non trouve'),
-          '@first' => ($first_name ?? 'Non trouve'),
-          '@last' => ($last_name ?? 'Non trouve'),
-        ]);
+      $expected = HmacUtils::computeHmac((string) $cid, is_scalar($first_name) ? (string) $first_name : '', is_scalar($last_name) ? (string) $last_name : '', is_scalar($email) ? (string) $email : '', (string) $secret_key);
+      if (!hash_equals($expected, (string) $token)) {
         \Drupal::logger('webform_identity_login')->warning(
           'Invalid HMAC token for cid @cid', ['@cid' => $cid]
         );
@@ -103,16 +101,14 @@ class IdentityLoginComposite extends WebformCompositeBase {
         \Drupal::messenger()->addWarning(t('Invalid token. Please contact the site administrator if you believe this is an error.'));
         return;
       }
+      $verified = TRUE;
     }
-    else {
-      // Si les paramètres ne sont pas tous présents, on log une info pour aider au debug.
-      \Drupal::logger('webform_identity_login')->info(
-        'Missing parameters for cid @cid: token is @token, secret_key is @secret_key', [
-          '@cid' => $cid,
-          '@token' => empty($token) ? 'empty' : 'present',
-          '@secret_key' => empty($secret_key) ? 'empty' : 'present',
-        ]
-      );
+
+    if (!$verified) {
+      // Paramètres d'identité incomplets (cid/token manquants) : ne
+      // jamais copier les query params dans #default_value sans
+      // vérification HMAC réussie (fail-closed).
+      return;
     }
 
     // Récupérer les sous-champs définis dans le composite.

@@ -2,8 +2,8 @@
 
 namespace Drupal\webform_identity_login\Plugin\views\field;
 
-use Drupal\Core\Url;
 use Drupal\views\ResultRow;
+use Drupal\webform_identity_login\Utils\LoginUrlBuilder;
 
 /**
  * Provides the identity login URL with token.
@@ -18,7 +18,9 @@ class WebformIdentityLoginUrl extends WebformIdentityToken {
   public function render(ResultRow $values) {
     $submission = $this->getEntity($values);
 
-    if (!$submission) {
+    // L'URL contient un credential de connexion : même garde que le
+    // champ token brut (accès view sur la soumission).
+    if (!$submission || !$submission->access('view')) {
       return '';
     }
 
@@ -30,21 +32,14 @@ class WebformIdentityLoginUrl extends WebformIdentityToken {
 
     $webform_id = $submission->getWebform()->id();
 
-    $url = Url::fromRoute('entity.webform.canonical', [
-      'webform' => $webform_id,
-    ], [
-      'query' => [
-        'idtoken' => $infos['idtoken'],
-        'cid' => $infos['cid'],
-        'first_name' => $infos['first_name'],
-        'last_name' => $infos['last_name'],
-        'email' => $infos['email'],
-        'phone' => $infos['phone'],
-      ],
-      'absolute' => TRUE,
-    ]);
-
-    return $url->toString();
+    return LoginUrlBuilder::buildUrlFromToken(
+      $webform_id,
+      (string) $infos['idtoken'],
+      (string) $infos['cid'],
+      (string) $infos['first_name'],
+      (string) $infos['last_name'],
+      (string) $infos['email']
+    );
   }
 
 }

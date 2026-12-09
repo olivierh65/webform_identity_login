@@ -5,8 +5,7 @@ namespace Drupal\webform_identity_login\Plugin\views\field;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\views\Plugin\views\field\FieldPluginBase;
 use Drupal\views\ResultRow;
-use Drupal\Core\Url;
-use Drupal\webform_identity_login\Utils\HmacUtils;
+use Drupal\webform_identity_login\Utils\LoginUrlBuilder;
 
 /**
  * Provides identity login URL built from configurable view fields.
@@ -14,6 +13,13 @@ use Drupal\webform_identity_login\Utils\HmacUtils;
  * @ViewsField("identity_login_url_from_fields")
  */
 class IdentityLoginUrlFromFields extends FieldPluginBase {
+
+  /**
+   * Cache des secret_key par webform (évite un rechargement par ligne).
+   *
+   * @var array
+   */
+  private $secretKeyCache = [];
 
   /**
    *
@@ -100,12 +106,18 @@ class IdentityLoginUrlFromFields extends FieldPluginBase {
    *
    */
   public function render(ResultRow $values) {
+    // L'URL générée contient un credential de connexion : ne la rendre
+    // qu'aux utilisateurs pouvant voir l'entité de la ligne.
+    $entity = $this->getEntity($values);
+    if (!$entity || !$entity->access('view')) {
+      return '';
+    }
+
     // Récupérer les valeurs depuis les autres champs de la vue.
     $cid        = $this->getFieldValue($values, 'cid_field');
     $firstname  = $this->getFieldValue($values, 'firstname_field');
     $lastname   = $this->getFieldValue($values, 'lastname_field');
     $email      = $this->getFieldValue($values, 'email_field');
-    $phone = $this->getFieldValue($values, 'phone_field');
     $webform_id = $this->options['webform_id'];
     $secret_key = $this->getSecretKeyForWebform($webform_id);
 
@@ -113,24 +125,9 @@ class IdentityLoginUrlFromFields extends FieldPluginBase {
       return '';
     }
 
-    $token = HmacUtils::computeHmac($cid, $firstname, $lastname, $email, $secret_key);
-
-    $url = Url::fromRoute('entity.webform.canonical', [
-      'webform' => $webform_id,
-    ], [
-      'query' => [
-        'idtoken' => $token,
-        'cid' => $cid,
-        'first_name' => $firstname,
-        'last_name' => $lastname,
-        'email' => $email,
-        'phone' => $phone,
-
-      ],
-      'absolute' => TRUE,
-    ]);
-
-    return $url->toString();
+    // Le numéro de téléphone n'est volontairement pas inclus : il ne
+    // fait pas partie du payload HMAC et ne doit pas fuiter dans l'URL.
+    return LoginUrlBuilder::buildUrl($webform_id, $cid, $firstname, $lastname, $email, (string) $secret_key);
   }
 
   /**
@@ -200,23 +197,30 @@ class IdentityLoginUrlFromFields extends FieldPluginBase {
       return '';
     }
 
+    if (array_key_exists($webform_id, $this->secretKeyCache)) {
+      return $this->secretKeyCache[$webform_id];
+    }
+
+    $secret_key = '';
+
     $webform = \Drupal::entityTypeManager()
       ->getStorage('webform')
       ->load($webform_id);
 
-    if (!$webform) {
-      return '';
-    }
+    if ($webform) {
+      $elements = $webform->getElementsDecodedAndFlattened();
 
-    $elements = $webform->getElementsDecodedAndFlattened();
-
-    foreach ($elements as $element) {
-      if (($element['#type'] ?? NULL) === 'identity_login_composite') {
-        return $element['#secret_key'] ?? '';
+      foreach ($elements as $element) {
+        if (($element['#type'] ?? NULL) === 'identity_login_composite') {
+          $secret_key = $element['#secret_key'] ?? '';
+          break;
+        }
       }
     }
 
-    return '';
+    $this->secretKeyCache[$webform_id] = $secret_key;
+
+    return $secret_key;
   }
 
 }
